@@ -67,17 +67,15 @@ Exit `0` if caching is recommended, `2` otherwise.
 
 ## Release
 
-1. Bump `version` in `package.json` (and commit).
-2. Create a GitHub Release whose tag is `v` + that version (e.g. `v0.1.0`).
-3. The [Publish](.github/workflows/publish.yml) workflow runs tests and `npm publish`.
+With a clean `main` in sync with `origin`:
 
-**Auth (preferred):** on npmjs.com → package → **Trusted Publisher** → GitHub Actions:
+```bash
+npm run release -- patch   # or minor | major | 0.2.0
+```
 
-- Owner: `Rouche01`
-- Repo: `prompt-cache-economics`
-- Workflow filename: `publish.yml`
+That bumps `package.json`, commits, tags `v*`, pushes, and creates a GitHub Release. The [Publish](.github/workflows/publish.yml) workflow then runs tests and `npm publish`.
 
-No `NPM_TOKEN` needed after that. For the **first** publish only, either publish once locally (`npm login` && `npm publish`) then add the trusted publisher, or set repo secret `NPM_TOKEN` (Automation token) as a bootstrap.
+**Auth:** npm Trusted Publisher → GitHub Actions (`Rouche01` / `prompt-cache-economics` / `publish.yml`). Optional repo secret `NPM_TOKEN` only as bootstrap.
 
 ## Non-goals
 
