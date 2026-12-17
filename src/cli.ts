@@ -7,7 +7,8 @@ import {
 
 function usage(): never {
   console.error(`Usage:
-  prompt-cache-economics --create <C> --read <R> [--preset <name>] [--write <w>] [--read-mult <r>]
+  pce --create <C> --read <R> [--preset <name>] [--write <w>] [--read-mult <r>]
+  prompt-cache-economics …   (same)
 
 Presets: ${Object.keys(presets).join(", ")}
 Defaults: anthropicSonnet5m (write 1.25, read 0.05)`);

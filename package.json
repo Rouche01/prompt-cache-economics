@@ -12,6 +12,7 @@
     }
   },
   "bin": {
+    "pce": "./dist/cli.js",
     "prompt-cache-economics": "./dist/cli.js"
   },
   "files": [
@@ -34,6 +35,14 @@
     "break-even"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rouche01/prompt-cache-economics.git"
+  },
+  "homepage": "https://github.com/Rouche01/prompt-cache-economics#readme",
+  "bugs": {
+    "url": "https://github.com/Rouche01/prompt-cache-economics/issues"
+  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "tsx": "^4.19.2",
