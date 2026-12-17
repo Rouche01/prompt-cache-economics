@@ -24,7 +24,7 @@
     "prepublishOnly": "npm run build"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "keywords": [
     "prompt-cache",
@@ -35,7 +35,7 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
