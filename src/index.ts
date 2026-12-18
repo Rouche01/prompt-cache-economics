@@ -132,3 +132,250 @@ export function evaluatePromptCacheEconomics(
     reason,
   };
 }
+
+/** Per-step usage from a finished multi-step run. */
+export type RunStepUsage = {
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+  /** Uncached input tokens this step. Missing counts as 0. */
+  inputTokens?: number;
+  /** Not used in cache win/hurt; included in run totals. Missing counts as 0. */
+  outputTokens?: number;
+};
+
+/** Caller-supplied list prices. Presets stay multipliers only. */
+export type RunPriceTable = {
+  inputUsdPerMTok: number;
+  cacheWriteUsdPerMTok: number;
+  cacheReadUsdPerMTok: number;
+  outputUsdPerMTok?: number;
+};
+
+export type EvaluateRunOptions = {
+  writeMultiplier?: number;
+  readMultiplier?: number;
+  preset?: PresetName;
+  prices?: RunPriceTable;
+};
+
+export type RunTotals = {
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+export type RunSavings = {
+  /** Uncached + C + R (plain input tokens). */
+  plainInputTokens: number;
+  /** Uncached + writeMult·C + readMult·R (token-equivalents at the base rate). */
+  cachedInputCostTokens: number;
+  /** plainInputTokens − cachedInputCostTokens. */
+  inputTokensSaved: number;
+  /** 1 − economics.inputCostRatio; null when C+R is 0. */
+  inputSaveRatio: number | null;
+  plainInputUsd?: number;
+  cachedInputUsd?: number;
+  inputUsdSaved?: number;
+};
+
+export type RunStepReplay = {
+  index: number;
+  step: RunStepUsage;
+  cumulative: RunTotals;
+  /** Score of running totals after this step. Retrospective only. */
+  economics: EvaluateResult;
+};
+
+export type EvaluateRunResult = {
+  totals: RunTotals;
+  economics: EvaluateResult;
+  savings: RunSavings;
+  steps: RunStepReplay[];
+  /** First 0-based index where running recommendCaching is true. */
+  firstWinStep: number | null;
+};
+
+function assertNonNegativeFinite(name: string, value: number): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`${name} must be a finite number >= 0`);
+  }
+}
+
+function resolveRunMultipliers(options: EvaluateRunOptions): CacheMultipliers {
+  if (options.preset !== undefined && !(options.preset in presets)) {
+    throw new Error(`Unknown preset: ${String(options.preset)}`);
+  }
+  const base = options.preset ? presets[options.preset] : DEFAULT;
+  return {
+    writeMultiplier: options.writeMultiplier ?? base.writeMultiplier,
+    readMultiplier: options.readMultiplier ?? base.readMultiplier,
+  };
+}
+
+function stepInputTokens(step: RunStepUsage): number {
+  return step.inputTokens ?? 0;
+}
+
+function stepOutputTokens(step: RunStepUsage): number {
+  return step.outputTokens ?? 0;
+}
+
+function validateStep(step: RunStepUsage, index: number): void {
+  assertNonNegativeFinite(
+    `steps[${index}].cacheCreationInputTokens`,
+    step.cacheCreationInputTokens,
+  );
+  assertNonNegativeFinite(
+    `steps[${index}].cacheReadInputTokens`,
+    step.cacheReadInputTokens,
+  );
+  if (step.inputTokens !== undefined) {
+    assertNonNegativeFinite(`steps[${index}].inputTokens`, step.inputTokens);
+  }
+  if (step.outputTokens !== undefined) {
+    assertNonNegativeFinite(`steps[${index}].outputTokens`, step.outputTokens);
+  }
+}
+
+function validatePrices(prices: RunPriceTable): void {
+  assertNonNegativeFinite("prices.inputUsdPerMTok", prices.inputUsdPerMTok);
+  assertNonNegativeFinite(
+    "prices.cacheWriteUsdPerMTok",
+    prices.cacheWriteUsdPerMTok,
+  );
+  assertNonNegativeFinite(
+    "prices.cacheReadUsdPerMTok",
+    prices.cacheReadUsdPerMTok,
+  );
+  if (prices.outputUsdPerMTok !== undefined) {
+    assertNonNegativeFinite(
+      "prices.outputUsdPerMTok",
+      prices.outputUsdPerMTok,
+    );
+  }
+}
+
+function computeRunSavings(
+  totals: RunTotals,
+  writeMultiplier: number,
+  readMultiplier: number,
+  inputCostRatioValue: number | null,
+  prices: RunPriceTable | undefined,
+): RunSavings {
+  const U = totals.inputTokens;
+  const C = totals.cacheCreationInputTokens;
+  const R = totals.cacheReadInputTokens;
+  const plainInputTokens = U + C + R;
+  const cachedInputCostTokens =
+    U + writeMultiplier * C + readMultiplier * R;
+  const inputTokensSaved = plainInputTokens - cachedInputCostTokens;
+  const inputSaveRatio =
+    inputCostRatioValue === null ? null : 1 - inputCostRatioValue;
+
+  const savings: RunSavings = {
+    plainInputTokens,
+    cachedInputCostTokens,
+    inputTokensSaved,
+    inputSaveRatio,
+  };
+
+  if (prices === undefined) {
+    return savings;
+  }
+
+  validatePrices(prices);
+  const perTok = 1e6;
+  const plainInputUsd = (plainInputTokens * prices.inputUsdPerMTok) / perTok;
+  const cachedInputUsd =
+    (U * prices.inputUsdPerMTok +
+      C * prices.cacheWriteUsdPerMTok +
+      R * prices.cacheReadUsdPerMTok) /
+    perTok;
+
+  return {
+    ...savings,
+    plainInputUsd,
+    cachedInputUsd,
+    inputUsdSaved: plainInputUsd - cachedInputUsd,
+  };
+}
+
+/**
+ * Score a finished multi-step run: sum steps, replay cumulative C/R after each
+ * step, and estimate savings vs no cache. Replay is a post-mortem, not a live
+ * cache_control command.
+ */
+export function evaluatePromptCacheRun(
+  steps: RunStepUsage[],
+  options: EvaluateRunOptions = {},
+): EvaluateRunResult {
+  const { writeMultiplier, readMultiplier } = resolveRunMultipliers(options);
+
+  const totals: RunTotals = {
+    cacheCreationInputTokens: 0,
+    cacheReadInputTokens: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+  };
+
+  const replay: RunStepReplay[] = [];
+  let firstWinStep: number | null = null;
+
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    if (step === undefined) {
+      throw new Error(`steps[${index}] is missing`);
+    }
+    validateStep(step, index);
+
+    totals.cacheCreationInputTokens += step.cacheCreationInputTokens;
+    totals.cacheReadInputTokens += step.cacheReadInputTokens;
+    totals.inputTokens += stepInputTokens(step);
+    totals.outputTokens += stepOutputTokens(step);
+
+    const economics = evaluatePromptCacheEconomics({
+      cacheCreationInputTokens: totals.cacheCreationInputTokens,
+      cacheReadInputTokens: totals.cacheReadInputTokens,
+      writeMultiplier,
+      readMultiplier,
+    });
+
+    if (firstWinStep === null && economics.recommendCaching) {
+      firstWinStep = index;
+    }
+
+    replay.push({
+      index,
+      step,
+      cumulative: {
+        cacheCreationInputTokens: totals.cacheCreationInputTokens,
+        cacheReadInputTokens: totals.cacheReadInputTokens,
+        inputTokens: totals.inputTokens,
+        outputTokens: totals.outputTokens,
+      },
+      economics,
+    });
+  }
+
+  const economics = evaluatePromptCacheEconomics({
+    cacheCreationInputTokens: totals.cacheCreationInputTokens,
+    cacheReadInputTokens: totals.cacheReadInputTokens,
+    writeMultiplier,
+    readMultiplier,
+  });
+
+  return {
+    totals,
+    economics,
+    savings: computeRunSavings(
+      totals,
+      writeMultiplier,
+      readMultiplier,
+      economics.inputCostRatio,
+      options.prices,
+    ),
+    steps: replay,
+    firstWinStep,
+  };
+}
