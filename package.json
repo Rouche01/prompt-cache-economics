@@ -1,6 +1,6 @@
 {
   "name": "prompt-cache-economics",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Evaluate Anthropic-style prompt-cache write/read economics and recommend engage/skip from observed C/R tokens.",
   "type": "module",
   "main": "./dist/index.js",
